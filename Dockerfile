@@ -9,6 +9,7 @@ FROM debian:bookworm-slim
 RUN useradd -m -u 10001 appuser
 WORKDIR /app
 COPY --from=builder /app/target/release/herald-gateway /usr/local/bin/herald-gateway
+COPY config.yml /app/config.yml
 USER appuser
 EXPOSE 8080
 CMD ["herald-gateway"]

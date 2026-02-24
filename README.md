@@ -4,10 +4,13 @@ Single Pingora gateway on one public port that routes requests by path prefix to
 
 ## Routing
 
-- `/app1/*` -> `app1:8080`
-- `/app2/*` -> `app2:8080`
+Configured via `config.yml` (loaded at server startup).
 
-The gateway strips the prefix before proxying.
+Default config routes:
+- `/app1/*` -> `app1:8080` (strip `/app1`)
+- `/app2/*` -> `app2:8080` (strip `/app2`)
+
+The gateway strips the configured prefix before proxying.
 
 Examples:
 - `/app1/add` -> upstream path `/add` on `app1:8080`

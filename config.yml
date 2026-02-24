@@ -1,0 +1,14 @@
+listen_addr: "0.0.0.0:8080"
+default_upstream_host: "app1"
+default_upstream_port: 8080
+
+routes:
+  - match_prefix: "/app1"
+    upstream_host: "app1"
+    upstream_port: 8080
+    strip_prefix: "/app1"
+
+  - match_prefix: "/app2"
+    upstream_host: "app2"
+    upstream_port: 8080
+    strip_prefix: "/app2"

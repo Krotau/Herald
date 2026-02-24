@@ -1,12 +1,34 @@
+use std::fs;
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use http::Uri;
 use pingora::prelude::*;
+use serde::Deserialize;
 
-pub struct Gateway;
+#[derive(Debug, Clone, Deserialize)]
+struct RouteConfig {
+    match_prefix: String,
+    upstream_host: String,
+    upstream_port: u16,
+    strip_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct GatewayConfig {
+    listen_addr: String,
+    default_upstream_host: String,
+    default_upstream_port: u16,
+    routes: Vec<RouteConfig>,
+}
+
+pub struct Gateway {
+    config: Arc<GatewayConfig>,
+}
 
 #[derive(Default)]
 pub struct Ctx {
-    upstream: Option<(&'static str, u16)>,
+    upstream: Option<(String, u16)>,
 }
 
 fn strip_prefix(path: &str, prefix: &str) -> String {
@@ -14,6 +36,12 @@ fn strip_prefix(path: &str, prefix: &str) -> String {
         Some("") | None => "/".to_string(),
         Some(stripped) => stripped.to_string(),
     }
+}
+
+fn load_config(path: &str) -> GatewayConfig {
+    let raw = fs::read_to_string(path).unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
+    serde_yaml::from_str::<GatewayConfig>(&raw)
+        .unwrap_or_else(|e| panic!("failed to parse {path}: {e}"))
 }
 
 #[async_trait]
@@ -28,16 +56,28 @@ impl ProxyHttp for Gateway {
         let original_uri = session.req_header().uri.clone();
         let path = original_uri.path();
 
-        let (upstream, new_path) = if path == "/app1" || path.starts_with("/app1/") {
-            (("app1", 8080), strip_prefix(path, "/app1"))
-        } else if path == "/app2" || path.starts_with("/app2/") {
-            (("app2", 8080), strip_prefix(path, "/app2"))
+        let matched = self
+            .config
+            .routes
+            .iter()
+            .find(|r| path == r.match_prefix || path.starts_with(&format!("{}/", r.match_prefix)));
+
+        let (upstream_host, upstream_port, new_path) = if let Some(route) = matched {
+            let rewritten = if let Some(prefix) = &route.strip_prefix {
+                strip_prefix(path, prefix)
+            } else {
+                path.to_string()
+            };
+            (route.upstream_host.clone(), route.upstream_port, rewritten)
         } else {
-            // default / unknown route
-            (("app1", 8080), path.to_string())
+            (
+                self.config.default_upstream_host.clone(),
+                self.config.default_upstream_port,
+                path.to_string(),
+            )
         };
 
-        ctx.upstream = Some(upstream);
+        ctx.upstream = Some((upstream_host, upstream_port));
 
         let rewritten = if let Some(q) = original_uri.query() {
             format!("{new_path}?{q}")
@@ -57,19 +97,29 @@ impl ProxyHttp for Gateway {
         _session: &mut Session,
         ctx: &mut Self::CTX,
     ) -> Result<Box<HttpPeer>> {
-        let (host, port) = ctx.upstream.unwrap_or(("app1", 8080));
+        let (host, port) = ctx.upstream.clone().unwrap_or_else(|| {
+            (
+                self.config.default_upstream_host.clone(),
+                self.config.default_upstream_port,
+            )
+        });
 
-        // HTTP to upstream => use_tls = false, no SNI needed
-        Ok(Box::new(HttpPeer::new((host, port), false, "".to_string())))
+        Ok(Box::new(HttpPeer::new((host.as_str(), port), false, "".to_string())))
     }
 }
 
 fn main() {
+    let config = Arc::new(load_config("config.yml"));
+
     let mut server = Server::new(None).unwrap();
     server.bootstrap();
 
-    let mut svc = http_proxy_service(&server.configuration, Gateway);
-    svc.add_tcp("0.0.0.0:8080"); // expose one port
+    let gateway = Gateway {
+        config: config.clone(),
+    };
+
+    let mut svc = http_proxy_service(&server.configuration, gateway);
+    svc.add_tcp(&config.listen_addr);
 
     server.add_service(svc);
     server.run_forever();
