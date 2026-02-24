@@ -1,0 +1,33 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: herald-gateway
+    ports:
+      - "8090:8080"
+    depends_on:
+      - app1
+      - app2
+    networks:
+      - herald-net
+
+  app1:
+    image: mendhak/http-https-echo:36
+    container_name: herald-app1
+    environment:
+      HTTP_PORT: 8080
+    networks:
+      - herald-net
+
+  app2:
+    image: mendhak/http-https-echo:36
+    container_name: herald-app2
+    environment:
+      HTTP_PORT: 8080
+    networks:
+      - herald-net
+
+networks:
+  herald-net:
+    driver: bridge
