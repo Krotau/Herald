@@ -1,11 +1,23 @@
+[workspace]
+members = [".", "scout"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+
 [package]
 name = "herald-gateway"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 
 [dependencies]
 pingora = { version = "0.4", features = ["proxy"] }
 async-trait = "0.1"
 http = "1"
-serde = { version = "1", features = ["derive"] }
+serde.workspace = true
 serde_yaml = "0.9"
