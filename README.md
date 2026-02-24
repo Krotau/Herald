@@ -33,6 +33,15 @@ Gateway endpoint:
 
 - `http://localhost:8090`
 
+Scout endpoint (service discovery API):
+
+- `http://localhost:8081/routes`
+
+## Workspace layout
+
+- `./` -> Herald gateway
+- `./scout` -> Scout discovery service (same compose stack)
+
 ## Quick checks
 
 ```bash

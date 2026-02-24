@@ -9,6 +9,22 @@ services:
     depends_on:
       - app1
       - app2
+      - scout
+    networks:
+      - herald-net
+
+  scout:
+    build:
+      context: ./scout
+      dockerfile: Dockerfile
+    container_name: herald-scout
+    environment:
+      SCOUT_LISTEN_ADDR: 0.0.0.0:8081
+      SCOUT_NETWORK: herald-net
+    ports:
+      - "8081:8081"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - herald-net
 
@@ -17,6 +33,11 @@ services:
     container_name: herald-app1
     environment:
       HTTP_PORT: 8080
+    labels:
+      scout.enable: "true"
+      scout.prefix: "/app1"
+      scout.strip: "/app1"
+      scout.port: "8080"
     networks:
       - herald-net
 
@@ -25,6 +46,11 @@ services:
     container_name: herald-app2
     environment:
       HTTP_PORT: 8080
+    labels:
+      scout.enable: "true"
+      scout.prefix: "/app2"
+      scout.strip: "/app2"
+      scout.port: "8080"
     networks:
       - herald-net
 
