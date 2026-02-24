@@ -86,8 +86,17 @@ impl ProxyHttp for Gateway {
         };
 
         let mut parts = original_uri.into_parts();
-        parts.path_and_query = Some(rewritten.parse()?);
-        session.req_header_mut().set_uri(Uri::from_parts(parts)?);
+        let Ok(path_and_query) = rewritten.parse() else {
+            session.respond_error(400).await?;
+            return Ok(true);
+        };
+        parts.path_and_query = Some(path_and_query);
+
+        let Ok(new_uri) = Uri::from_parts(parts) else {
+            session.respond_error(400).await?;
+            return Ok(true);
+        };
+        session.req_header_mut().set_uri(new_uri);
 
         Ok(false)
     }
