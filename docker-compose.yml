@@ -5,11 +5,13 @@ services:
       dockerfile: Dockerfile
     container_name: herald-gateway
     ports:
-      - "8090:8080"
+      - "25565:8080"
     depends_on:
       - app1
       - app2
       - scout
+    volumes:
+      - ./config.yml:/app/config.yml:ro
     networks:
       - herald-net
 
@@ -18,11 +20,12 @@ services:
       context: ./scout
       dockerfile: Dockerfile
     container_name: herald-scout
+    user: "10001:10001"
+    group_add:
+      - "${DOCKER_GID:-1001}"
     environment:
       SCOUT_LISTEN_ADDR: 0.0.0.0:8081
       SCOUT_NETWORK: herald-net
-    ports:
-      - "8081:8081"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -56,4 +59,5 @@ services:
 
 networks:
   herald-net:
+    name: herald-net
     driver: bridge

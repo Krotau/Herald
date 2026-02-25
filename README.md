@@ -33,9 +33,8 @@ Gateway endpoint:
 
 - `http://localhost:8090`
 
-Scout endpoint (service discovery API):
-
-- `http://localhost:8081/routes`
+Scout runs internal-only on `herald-net` (not published to host).
+Gateway reaches it at `http://herald-scout:8081/routes`.
 
 ## Workspace layout
 
