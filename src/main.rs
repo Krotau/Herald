@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -37,6 +38,7 @@ pub struct Gateway {
     dynamic_cache: Arc<Mutex<DynamicRouteCache>>,
     active_requests: Arc<AtomicUsize>,
     total_requests: Arc<AtomicU64>,
+    recent_requests: Arc<Mutex<VecDeque<Instant>>>,
     active_by_upstream: Arc<Mutex<std::collections::HashMap<String, usize>>>,
     events_tx: broadcast::Sender<UpstreamActivityEvent>,
 }
@@ -83,6 +85,7 @@ struct DashboardRoute {
 struct DashboardStats {
     active_requests: usize,
     total_requests: u64,
+    requests_last_60s: usize,
     dynamic_routes_count: usize,
     active_by_upstream: std::collections::HashMap<String, usize>,
 }
@@ -99,6 +102,7 @@ struct UpstreamActivityEvent {
     active_for_upstream: usize,
     active_requests: usize,
     total_requests: u64,
+    requests_last_60s: usize,
 }
 
 const DASHBOARD_PREFIX: &str = "/internals/dashboard";
@@ -354,6 +358,39 @@ fn extract_subdomain_from_host(host_header: &str) -> Option<String> {
 }
 
 impl Gateway {
+    fn record_request_and_count_last_60s(&self) -> usize {
+        let now = Instant::now();
+        let mut recent = self
+            .recent_requests
+            .lock()
+            .expect("recent request stats poisoned");
+        recent.push_back(now);
+        while let Some(front) = recent.front() {
+            if now.duration_since(*front) > Duration::from_secs(60) {
+                recent.pop_front();
+            } else {
+                break;
+            }
+        }
+        recent.len()
+    }
+
+    fn count_last_60s(&self) -> usize {
+        let now = Instant::now();
+        let mut recent = self
+            .recent_requests
+            .lock()
+            .expect("recent request stats poisoned");
+        while let Some(front) = recent.front() {
+            if now.duration_since(*front) > Duration::from_secs(60) {
+                recent.pop_front();
+            } else {
+                break;
+            }
+        }
+        recent.len()
+    }
+
     fn refresh_dynamic_routes_if_needed(&self) {
         let Some(scout_url) = self.config.scout_url.as_deref() else {
             return;
@@ -407,6 +444,7 @@ impl Gateway {
             stats: DashboardStats {
                 active_requests: self.active_requests.load(Ordering::Relaxed),
                 total_requests: self.total_requests.load(Ordering::Relaxed),
+                requests_last_60s: self.count_last_60s(),
                 dynamic_routes_count: routes.len(),
                 active_by_upstream: self
                     .active_by_upstream
@@ -535,6 +573,7 @@ impl ProxyHttp for Gateway {
         if !ctx.tracked_request {
             let active_now = self.active_requests.fetch_add(1, Ordering::Relaxed) + 1;
             let total_now = self.total_requests.fetch_add(1, Ordering::Relaxed) + 1;
+            let requests_last_60s = self.record_request_and_count_last_60s();
             ctx.tracked_request = true;
             ctx.tracked_upstream = Some(route.upstream_host.clone());
             let mut per_upstream = self
@@ -551,6 +590,7 @@ impl ProxyHttp for Gateway {
                 active_for_upstream: upstream_now,
                 active_requests: active_now,
                 total_requests: total_now,
+                requests_last_60s,
             });
         }
 
@@ -583,6 +623,7 @@ impl ProxyHttp for Gateway {
         if ctx.tracked_request {
             let active_now = self.active_requests.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
             let total_now = self.total_requests.load(Ordering::Relaxed);
+            let requests_last_60s = self.count_last_60s();
             if let Some(upstream) = ctx.tracked_upstream.take() {
                 let mut per_upstream = self
                     .active_by_upstream
@@ -602,6 +643,7 @@ impl ProxyHttp for Gateway {
                     active_for_upstream: upstream_now,
                     active_requests: active_now,
                     total_requests: total_now,
+                    requests_last_60s,
                 });
             }
             ctx.tracked_request = false;
@@ -640,6 +682,7 @@ fn main() {
         dynamic_cache: Arc::new(Mutex::new(DynamicRouteCache::default())),
         active_requests: Arc::new(AtomicUsize::new(0)),
         total_requests: Arc::new(AtomicU64::new(0)),
+        recent_requests: Arc::new(Mutex::new(VecDeque::new())),
         active_by_upstream: Arc::new(Mutex::new(std::collections::HashMap::new())),
         events_tx,
     };

@@ -17,6 +17,7 @@ type DashboardPayload = {
   stats: {
     active_requests: number
     total_requests: number
+    requests_last_60s: number
     dynamic_routes_count: number
     active_by_upstream: Record<string, number>
   }
@@ -27,6 +28,7 @@ type UpstreamEvent = {
   active_for_upstream: number
   active_requests: number
   total_requests: number
+  requests_last_60s: number
 }
 
 const ROUTES_ENDPOINT = "/internals/dashboard/routes"
@@ -37,6 +39,7 @@ export default function App() {
   const [stats, setStats] = useState<DashboardPayload["stats"]>({
     active_requests: 0,
     total_requests: 0,
+    requests_last_60s: 0,
     dynamic_routes_count: 0,
     active_by_upstream: {},
   })
@@ -52,7 +55,13 @@ export default function App() {
       const data: DashboardPayload = await resp.json()
       setRoutes(data.routes ?? [])
       setStats(
-        data.stats ?? { active_requests: 0, total_requests: 0, dynamic_routes_count: 0, active_by_upstream: {} },
+        data.stats ?? {
+          active_requests: 0,
+          total_requests: 0,
+          requests_last_60s: 0,
+          dynamic_routes_count: 0,
+          active_by_upstream: {},
+        },
       )
       setError(null)
     } catch (e) {
@@ -83,6 +92,7 @@ export default function App() {
             ...prev,
             active_requests: payload.active_requests,
             total_requests: payload.total_requests,
+            requests_last_60s: payload.requests_last_60s,
             active_by_upstream: nextByUpstream,
           }
         })
@@ -122,6 +132,7 @@ export default function App() {
         <div className="stats-grid">
           <Card className="p-4"><div className="label">Dynamic routes</div><div className="stat">{stats.dynamic_routes_count}</div></Card>
           <Card className="p-4"><div className="label">Active requests</div><div className="stat">{stats.active_requests}</div></Card>
+          <Card className="p-4"><div className="label">Requests last 60s</div><div className="stat">{stats.requests_last_60s}</div></Card>
           <Card className="p-4"><div className="label">Total requests</div><div className="stat">{stats.total_requests}</div></Card>
         </div>
 

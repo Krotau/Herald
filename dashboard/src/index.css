@@ -13,7 +13,7 @@ body { margin: 0; }
 .title { margin: 6px 0 2px; font-size: 1.5rem; }
 .subtitle { margin: 0; color: #64748b; font-size: .95rem; }
 
-.stats-grid { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stats-grid { display: grid; gap: 10px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .stat { font-size: 1.4rem; font-weight: 700; margin-top: 6px; color: #0f172a; }
 .upstream-grid { margin-top: 10px; display: grid; gap: 8px; }
 .upstream-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
