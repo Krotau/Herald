@@ -7,8 +7,6 @@ services:
     ports:
       - "25565:8080"
     depends_on:
-      - app1
-      - app2
       - scout
     volumes:
       - ./config.yml:/app/config.yml:ro
@@ -17,8 +15,8 @@ services:
 
   scout:
     build:
-      context: ./scout
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: scout/Dockerfile
     container_name: herald-scout
     user: "10001:10001"
     group_add:
@@ -28,32 +26,6 @@ services:
       SCOUT_NETWORK: herald-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      - herald-net
-
-  app1:
-    image: mendhak/http-https-echo:36
-    container_name: herald-app1
-    environment:
-      HTTP_PORT: 8080
-    labels:
-      scout.enable: "true"
-      scout.prefix: "/app1"
-      scout.strip: "/app1"
-      scout.port: "8080"
-    networks:
-      - herald-net
-
-  app2:
-    image: mendhak/http-https-echo:36
-    container_name: herald-app2
-    environment:
-      HTTP_PORT: 8080
-    labels:
-      scout.enable: "true"
-      scout.prefix: "/app2"
-      scout.strip: "/app2"
-      scout.port: "8080"
     networks:
       - herald-net
 
