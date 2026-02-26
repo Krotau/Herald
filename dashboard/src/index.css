@@ -13,6 +13,9 @@ body { margin: 0; }
 .title { margin: 6px 0 2px; font-size: 1.5rem; }
 .subtitle { margin: 0; color: #64748b; font-size: .95rem; }
 
+.stats-grid { display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.stat { font-size: 1.4rem; font-weight: 700; margin-top: 6px; color: #0f172a; }
+
 .table-wrap { overflow: auto; }
 .routes-table { width: 100%; border-collapse: collapse; }
 .routes-table th, .routes-table td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
@@ -52,5 +55,6 @@ body { margin: 0; }
 @media (max-width: 760px) {
   .desktop-only { display: none; }
   .mobile-only { display: grid; }
+  .stats-grid { grid-template-columns: 1fr; }
   .page { padding-top: 18px; padding-bottom: 36px; }
 }

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,8 @@ struct GatewayConfig {
 pub struct Gateway {
     config: Arc<GatewayConfig>,
     dynamic_cache: Arc<Mutex<DynamicRouteCache>>,
+    active_requests: Arc<AtomicUsize>,
+    total_requests: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +47,7 @@ struct RouteDecision {
 #[derive(Default)]
 pub struct Ctx {
     upstream: Option<(String, u16)>,
+    tracked_request: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -68,6 +72,19 @@ struct DashboardRoute {
     upstream_host: String,
     upstream_port: u16,
     strip_prefix: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DashboardStats {
+    active_requests: usize,
+    total_requests: u64,
+    dynamic_routes_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DashboardPayload {
+    routes: Vec<DashboardRoute>,
+    stats: DashboardStats,
 }
 
 const DASHBOARD_PREFIX: &str = "/internals/dashboard";
@@ -359,11 +376,26 @@ impl Gateway {
         routes
     }
 
+    fn current_dynamic_routes(&self) -> Vec<RouteConfig> {
+        self.dynamic_cache
+            .lock()
+            .expect("dynamic cache poisoned")
+            .routes
+            .clone()
+    }
+
     async fn serve_dashboard_routes(&self, session: &mut Session) -> Result<bool> {
         self.refresh_dynamic_routes_if_needed();
-        let routes = self.current_routes();
-        let payload: Vec<DashboardRoute> = routes.iter().map(map_route_for_dashboard).collect();
-        let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"[]".to_vec());
+        let routes = self.current_dynamic_routes();
+        let payload = DashboardPayload {
+            routes: routes.iter().map(map_route_for_dashboard).collect(),
+            stats: DashboardStats {
+                active_requests: self.active_requests.load(Ordering::Relaxed),
+                total_requests: self.total_requests.load(Ordering::Relaxed),
+                dynamic_routes_count: routes.len(),
+            },
+        };
+        let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
         respond_bytes(session, 200, "application/json", body).await?;
         Ok(true)
     }
@@ -412,6 +444,12 @@ impl ProxyHttp for Gateway {
     }
 
     async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
+        if !ctx.tracked_request {
+            self.active_requests.fetch_add(1, Ordering::Relaxed);
+            self.total_requests.fetch_add(1, Ordering::Relaxed);
+            ctx.tracked_request = true;
+        }
+
         let original_uri = session.req_header().uri.clone();
         let path = original_uri.path();
         if is_dashboard_request_path(path) {
@@ -457,6 +495,16 @@ impl ProxyHttp for Gateway {
         Ok(false)
     }
 
+    async fn logging(&self, _session: &mut Session, _e: Option<&Error>, ctx: &mut Self::CTX)
+    where
+        Self::CTX: Send + Sync,
+    {
+        if ctx.tracked_request {
+            self.active_requests.fetch_sub(1, Ordering::Relaxed);
+            ctx.tracked_request = false;
+        }
+    }
+
     async fn upstream_peer(
         &self,
         _session: &mut Session,
@@ -486,6 +534,8 @@ fn main() {
     let gateway = Gateway {
         config: config.clone(),
         dynamic_cache: Arc::new(Mutex::new(DynamicRouteCache::default())),
+        active_requests: Arc::new(AtomicUsize::new(0)),
+        total_requests: Arc::new(AtomicU64::new(0)),
     };
 
     let mut svc = http_proxy_service(&server.configuration, gateway);

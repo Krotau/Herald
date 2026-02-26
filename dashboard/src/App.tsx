@@ -12,10 +12,24 @@ type RouteInfo = {
   strip_prefix?: string | null
 }
 
+type DashboardPayload = {
+  routes: RouteInfo[]
+  stats: {
+    active_requests: number
+    total_requests: number
+    dynamic_routes_count: number
+  }
+}
+
 const ROUTES_ENDPOINT = "/internals/dashboard/routes"
 
 export default function App() {
   const [routes, setRoutes] = useState<RouteInfo[]>([])
+  const [stats, setStats] = useState<DashboardPayload["stats"]>({
+    active_requests: 0,
+    total_requests: 0,
+    dynamic_routes_count: 0,
+  })
   const [initialLoading, setInitialLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -25,8 +39,9 @@ export default function App() {
     try {
       const resp = await fetch(ROUTES_ENDPOINT)
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-      const data: RouteInfo[] = await resp.json()
-      setRoutes(data)
+      const data: DashboardPayload = await resp.json()
+      setRoutes(data.routes ?? [])
+      setStats(data.stats ?? { active_requests: 0, total_requests: 0, dynamic_routes_count: 0 })
       setError(null)
     } catch (e) {
       setError(`Failed to fetch routes: ${String(e)}`)
@@ -50,7 +65,7 @@ export default function App() {
             <div>
               <p className="eyebrow">Herald</p>
               <h1 className="title">Dashboard</h1>
-              <p className="subtitle">Route table (static + Scout)</p>
+              <p className="subtitle">Dynamic routes discovered by Scout</p>
             </div>
             <Button onClick={() => fetchRoutes(true)} variant="outline" disabled={refreshing}>
               <RefreshCw size={16} style={{ marginRight: 8 }} />
@@ -58,6 +73,12 @@ export default function App() {
             </Button>
           </div>
         </Card>
+
+        <div className="stats-grid">
+          <Card className="p-4"><div className="label">Dynamic routes</div><div className="stat">{stats.dynamic_routes_count}</div></Card>
+          <Card className="p-4"><div className="label">Active requests</div><div className="stat">{stats.active_requests}</div></Card>
+          <Card className="p-4"><div className="label">Total requests</div><div className="stat">{stats.total_requests}</div></Card>
+        </div>
 
         {initialLoading && <Card className="p-5 muted">Loading routes…</Card>}
         {error && <Card className="p-5 error">{error}</Card>}
