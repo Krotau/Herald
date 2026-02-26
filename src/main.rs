@@ -35,6 +35,7 @@ pub struct Gateway {
     dynamic_cache: Arc<Mutex<DynamicRouteCache>>,
     active_requests: Arc<AtomicUsize>,
     total_requests: Arc<AtomicU64>,
+    active_by_upstream: Arc<Mutex<std::collections::HashMap<String, usize>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,7 @@ struct RouteDecision {
 pub struct Ctx {
     upstream: Option<(String, u16)>,
     tracked_request: bool,
+    tracked_upstream: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -79,6 +81,7 @@ struct DashboardStats {
     active_requests: usize,
     total_requests: u64,
     dynamic_routes_count: usize,
+    active_by_upstream: std::collections::HashMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -393,6 +396,11 @@ impl Gateway {
                 active_requests: self.active_requests.load(Ordering::Relaxed),
                 total_requests: self.total_requests.load(Ordering::Relaxed),
                 dynamic_routes_count: routes.len(),
+                active_by_upstream: self
+                    .active_by_upstream
+                    .lock()
+                    .expect("upstream stats poisoned")
+                    .clone(),
             },
         };
         let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
@@ -444,12 +452,6 @@ impl ProxyHttp for Gateway {
     }
 
     async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
-        if !ctx.tracked_request {
-            self.active_requests.fetch_add(1, Ordering::Relaxed);
-            self.total_requests.fetch_add(1, Ordering::Relaxed);
-            ctx.tracked_request = true;
-        }
-
         let original_uri = session.req_header().uri.clone();
         let path = original_uri.path();
         if is_dashboard_request_path(path) {
@@ -472,6 +474,18 @@ impl ProxyHttp for Gateway {
         );
 
         ctx.upstream = Some((route.upstream_host.clone(), route.upstream_port));
+
+        if !ctx.tracked_request {
+            self.active_requests.fetch_add(1, Ordering::Relaxed);
+            self.total_requests.fetch_add(1, Ordering::Relaxed);
+            ctx.tracked_request = true;
+            ctx.tracked_upstream = Some(route.upstream_host.clone());
+            let mut per_upstream = self
+                .active_by_upstream
+                .lock()
+                .expect("upstream stats poisoned");
+            *per_upstream.entry(route.upstream_host.clone()).or_insert(0) += 1;
+        }
 
         let rewritten = if let Some(q) = original_uri.query() {
             format!("{}?{q}", route.new_path)
@@ -501,6 +515,19 @@ impl ProxyHttp for Gateway {
     {
         if ctx.tracked_request {
             self.active_requests.fetch_sub(1, Ordering::Relaxed);
+            if let Some(upstream) = ctx.tracked_upstream.take() {
+                let mut per_upstream = self
+                    .active_by_upstream
+                    .lock()
+                    .expect("upstream stats poisoned");
+                if let Some(current) = per_upstream.get_mut(&upstream) {
+                    if *current > 1 {
+                        *current -= 1;
+                    } else {
+                        per_upstream.remove(&upstream);
+                    }
+                }
+            }
             ctx.tracked_request = false;
         }
     }
@@ -536,6 +563,7 @@ fn main() {
         dynamic_cache: Arc::new(Mutex::new(DynamicRouteCache::default())),
         active_requests: Arc::new(AtomicUsize::new(0)),
         total_requests: Arc::new(AtomicU64::new(0)),
+        active_by_upstream: Arc::new(Mutex::new(std::collections::HashMap::new())),
     };
 
     let mut svc = http_proxy_service(&server.configuration, gateway);

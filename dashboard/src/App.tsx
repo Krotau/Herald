@@ -18,6 +18,7 @@ type DashboardPayload = {
     active_requests: number
     total_requests: number
     dynamic_routes_count: number
+    active_by_upstream: Record<string, number>
   }
 }
 
@@ -29,6 +30,7 @@ export default function App() {
     active_requests: 0,
     total_requests: 0,
     dynamic_routes_count: 0,
+    active_by_upstream: {},
   })
   const [initialLoading, setInitialLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -41,7 +43,9 @@ export default function App() {
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
       const data: DashboardPayload = await resp.json()
       setRoutes(data.routes ?? [])
-      setStats(data.stats ?? { active_requests: 0, total_requests: 0, dynamic_routes_count: 0 })
+      setStats(
+        data.stats ?? { active_requests: 0, total_requests: 0, dynamic_routes_count: 0, active_by_upstream: {} },
+      )
       setError(null)
     } catch (e) {
       setError(`Failed to fetch routes: ${String(e)}`)
@@ -56,6 +60,10 @@ export default function App() {
   }, [])
 
   const sortedRoutes = useMemo(() => [...routes].sort((a, b) => a.prefix.localeCompare(b.prefix)), [routes])
+  const upstreamActivity = useMemo(
+    () => Object.entries(stats.active_by_upstream ?? {}).sort((a, b) => b[1] - a[1]),
+    [stats.active_by_upstream],
+  )
 
   return (
     <main className="page">
@@ -79,6 +87,22 @@ export default function App() {
           <Card className="p-4"><div className="label">Active requests</div><div className="stat">{stats.active_requests}</div></Card>
           <Card className="p-4"><div className="label">Total requests</div><div className="stat">{stats.total_requests}</div></Card>
         </div>
+
+        <Card className="p-4">
+          <div className="label">Active connections by upstream</div>
+          {upstreamActivity.length === 0 ? (
+            <div className="muted" style={{ marginTop: 8 }}>No active upstream connections.</div>
+          ) : (
+            <div className="upstream-grid">
+              {upstreamActivity.map(([upstream, active]) => (
+                <div key={upstream} className="upstream-item">
+                  <span className="mono">{upstream}</span>
+                  <strong>{active}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
 
         {initialLoading && <Card className="p-5 muted">Loading routes…</Card>}
         {error && <Card className="p-5 error">{error}</Card>}
