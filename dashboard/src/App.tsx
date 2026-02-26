@@ -59,8 +59,8 @@ export default function App() {
           </div>
         </Card>
 
-        {loading && <Card className="p-4 muted">Loading routes…</Card>}
-        {error && <Card className="p-4 error">{error}</Card>}
+        {loading && <Card className="p-5 muted">Loading routes…</Card>}
+        {error && <Card className="p-5 error">{error}</Card>}
 
         <Card className="table-wrap desktop-only">
           <table className="routes-table">
@@ -87,13 +87,24 @@ export default function App() {
         </Card>
 
         <div className="mobile-list mobile-only">
-          {!loading && sortedRoutes.length === 0 && <Card className="p-4 muted">No routes discovered yet.</Card>}
+          {!loading && sortedRoutes.length === 0 && <Card className="p-5 muted">No routes discovered yet.</Card>}
           {sortedRoutes.map((r) => (
-            <Card key={`${r.prefix}-${r.upstream_host}-${r.upstream_port}`} className="p-4 route-card">
-              <div><span className="label">Prefix</span><div className="mono">{r.prefix}</div></div>
-              <div><span className="label">Subdomain</span><div>{r.subdomain || "-"}</div></div>
-              <div><span className="label">Upstream</span><div className="mono">{r.upstream_host}:{r.upstream_port}</div></div>
-              <div><span className="label">Strip</span><div className="mono">{r.strip_prefix || "-"}</div></div>
+            <Card key={`${r.prefix}-${r.upstream_host}-${r.upstream_port}`} className="mobile-route-card">
+              <div className="mobile-card-title mono">{r.prefix}</div>
+              <div className="mobile-grid">
+                <div>
+                  <span className="label">Subdomain</span>
+                  <div className="value">{r.subdomain || "-"}</div>
+                </div>
+                <div>
+                  <span className="label">Strip Prefix</span>
+                  <div className="value mono">{r.strip_prefix || "-"}</div>
+                </div>
+                <div className="full-width">
+                  <span className="label">Upstream</span>
+                  <div className="value mono">{r.upstream_host}:{r.upstream_port}</div>
+                </div>
+              </div>
             </Card>
           ))}
         </div>
