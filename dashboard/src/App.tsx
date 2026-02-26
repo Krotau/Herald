@@ -40,9 +40,7 @@ export default function App() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const sortedRoutes = useMemo(() => {
-    return [...routes].sort((a, b) => a.prefix.localeCompare(b.prefix))
-  }, [routes])
+  const sortedRoutes = useMemo(() => [...routes].sort((a, b) => a.prefix.localeCompare(b.prefix)), [routes])
 
   return (
     <main className="page">
@@ -64,7 +62,7 @@ export default function App() {
         {loading && <Card className="p-4 muted">Loading routes…</Card>}
         {error && <Card className="p-4 error">{error}</Card>}
 
-        <Card className="table-wrap">
+        <Card className="table-wrap desktop-only">
           <table className="routes-table">
             <thead>
               <tr>
@@ -87,6 +85,18 @@ export default function App() {
           </table>
           {!loading && sortedRoutes.length === 0 && <div className="empty">No routes discovered yet.</div>}
         </Card>
+
+        <div className="mobile-list mobile-only">
+          {!loading && sortedRoutes.length === 0 && <Card className="p-4 muted">No routes discovered yet.</Card>}
+          {sortedRoutes.map((r) => (
+            <Card key={`${r.prefix}-${r.upstream_host}-${r.upstream_port}`} className="p-4 route-card">
+              <div><span className="label">Prefix</span><div className="mono">{r.prefix}</div></div>
+              <div><span className="label">Subdomain</span><div>{r.subdomain || "-"}</div></div>
+              <div><span className="label">Upstream</span><div className="mono">{r.upstream_host}:{r.upstream_port}</div></div>
+              <div><span className="label">Strip</span><div className="mono">{r.strip_prefix || "-"}</div></div>
+            </Card>
+          ))}
+        </div>
       </div>
     </main>
   )

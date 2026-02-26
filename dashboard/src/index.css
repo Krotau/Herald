@@ -3,42 +3,32 @@
   color: #0f172a;
   background: #f8fafc;
 }
-
 * { box-sizing: border-box; }
 body { margin: 0; }
 
-.page {
-  min-height: 100vh;
-  padding: 20px;
-}
-
-.container {
-  max-width: 1100px;
-  margin: 0 auto;
-  display: grid;
-  gap: 14px;
-}
-
-.header-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-
+.page { min-height: 100vh; padding: 14px; }
+.container { max-width: 1100px; margin: 0 auto; display: grid; gap: 12px; }
+.header-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .eyebrow { margin: 0; color: #0369a1; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 12px; }
-.title { margin: 6px 0 2px; font-size: 28px; }
-.subtitle { margin: 0; color: #64748b; }
+.title { margin: 6px 0 2px; font-size: 1.5rem; }
+.subtitle { margin: 0; color: #64748b; font-size: .95rem; }
 
 .table-wrap { overflow: auto; }
 .routes-table { width: 100%; border-collapse: collapse; }
 .routes-table th, .routes-table td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 .routes-table th { font-size: 12px; text-transform: uppercase; color: #64748b; letter-spacing: .05em; }
+
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .empty { padding: 16px; color: #64748b; }
 .muted { color: #64748b; }
 .error { color: #991b1b; background: #fee2e2; }
 
-@media (max-width: 700px) {
-  .header-row { flex-direction: column; align-items: flex-start; }
+.mobile-only { display: none; }
+.mobile-list { display: grid; gap: 10px; }
+.route-card { display: grid; gap: 8px; }
+.label { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: .04em; }
+
+@media (max-width: 760px) {
+  .desktop-only { display: none; }
+  .mobile-only { display: grid; }
 }
