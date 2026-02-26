@@ -55,4 +55,30 @@ openssl x509 -req -in "$CERT_DIR/herald-client.csr" -CA "$CERT_DIR/ca.crt" -CAke
 
 cat "$CERT_DIR/herald-client.crt" "$CERT_DIR/herald-client.key" > "$CERT_DIR/herald-client.pem"
 
+# Herald server cert (for HTTPS dashboard)
+cat > "$CERT_DIR/herald-server.cnf" <<'EOF'
+[ req ]
+default_bits       = 2048
+prompt             = no
+default_md         = sha256
+distinguished_name = dn
+req_extensions     = req_ext
+
+[ dn ]
+CN = herald-gateway
+
+[ req_ext ]
+subjectAltName = @alt_names
+
+[ alt_names ]
+DNS.1 = herald-gateway
+DNS.2 = localhost
+IP.1 = 127.0.0.1
+EOF
+
+openssl genrsa -out "$CERT_DIR/herald-server.key" 2048
+openssl req -new -key "$CERT_DIR/herald-server.key" -out "$CERT_DIR/herald-server.csr" -config "$CERT_DIR/herald-server.cnf"
+openssl x509 -req -in "$CERT_DIR/herald-server.csr" -CA "$CERT_DIR/ca.crt" -CAkey "$CERT_DIR/ca.key" -CAcreateserial \
+  -out "$CERT_DIR/herald-server.crt" -days 825 -sha256 -extensions req_ext -extfile "$CERT_DIR/herald-server.cnf"
+
 echo "mTLS certs generated in $CERT_DIR"

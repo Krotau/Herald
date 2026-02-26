@@ -696,6 +696,7 @@ impl ProxyHttp for Gateway {
 }
 
 fn main() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(load_config("config.yml"));
     let (events_tx, _) = broadcast::channel::<UpstreamActivityEvent>(1024);
 
@@ -713,7 +714,16 @@ fn main() {
     };
 
     let mut svc = http_proxy_service(&server.configuration, gateway);
-    svc.add_tcp(&config.listen_addr);
+
+    if let (Ok(cert), Ok(key), Ok(tls_addr)) = (
+        std::env::var("HERALD_TLS_CERT_PATH"),
+        std::env::var("HERALD_TLS_KEY_PATH"),
+        std::env::var("HERALD_TLS_LISTEN_ADDR"),
+    ) {
+        let _ = svc.add_tls(&tls_addr, &cert, &key);
+    } else {
+        svc.add_tcp(&config.listen_addr);
+    }
 
     server.add_service(svc);
     server.run_forever();

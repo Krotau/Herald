@@ -15,12 +15,11 @@ COPY scout/Cargo.toml ./scout/Cargo.toml
 COPY scout/src ./scout/src
 RUN cargo build --release
 
-FROM debian:bookworm-slim
+FROM rust:1.93-slim
 RUN useradd -m -u 10001 appuser
 WORKDIR /app
 COPY --from=builder /app/target/release/herald-gateway /usr/local/bin/herald-gateway
 COPY --from=dashboard-builder /dashboard/dist /app/dashboard
 COPY config.yml /app/config.yml
-USER appuser
 EXPOSE 8080
 CMD ["herald-gateway"]

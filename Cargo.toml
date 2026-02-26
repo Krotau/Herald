@@ -16,7 +16,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-pingora = { version = "0.4", features = ["proxy"] }
+pingora = { version = "0.4", features = ["proxy", "rustls"] }
 async-trait = "0.1"
 http = "1"
 serde.workspace = true
@@ -25,3 +25,4 @@ serde_yaml = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 bytes = "1"
 tokio.workspace = true
+rustls = { version = "0.23", features = ["ring"] }

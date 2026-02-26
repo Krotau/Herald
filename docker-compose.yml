@@ -5,13 +5,15 @@ services:
       dockerfile: Dockerfile
     container_name: herald-gateway
     ports:
-      - "25565:8080"
+      - "25565:8443"
     depends_on:
       - scout
-      - scout-tls
     environment:
       HERALD_SCOUT_CA_CERT: /app/certs/ca.crt
       HERALD_SCOUT_CLIENT_PEM: /app/certs/herald-client.pem
+      HERALD_TLS_CERT_PATH: /app/certs/herald-server.crt
+      HERALD_TLS_KEY_PATH: /app/certs/herald-server.key
+      HERALD_TLS_LISTEN_ADDR: 0.0.0.0:8443
     volumes:
       - ./config.yml:/app/config.yml:ro
       - ./certs:/app/certs:ro
@@ -27,21 +29,15 @@ services:
     group_add:
       - "${DOCKER_GID:-1001}"
     environment:
-      SCOUT_LISTEN_ADDR: 0.0.0.0:8081
+      SCOUT_LISTEN_ADDR: 0.0.0.0:8443
       SCOUT_NETWORK: herald-net
+      SCOUT_TLS_ENABLE: "true"
+      SCOUT_TLS_CERT_PATH: /app/certs/scout-server.crt
+      SCOUT_TLS_KEY_PATH: /app/certs/scout-server.key
+      SCOUT_TLS_CLIENT_CA_PATH: /app/certs/ca.crt
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks:
-      - herald-net
-
-  scout-tls:
-    image: nginx:1.27-alpine
-    container_name: herald-scout-tls
-    depends_on:
-      - scout
-    volumes:
-      - ./scout-tls/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./certs:/etc/nginx/certs:ro
+      - ./certs:/app/certs:ro
     networks:
       - herald-net
 

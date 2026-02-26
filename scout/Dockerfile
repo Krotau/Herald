@@ -6,10 +6,9 @@ COPY scout/Cargo.toml ./scout/Cargo.toml
 COPY scout/src ./scout/src
 RUN cargo build -p scout --release
 
-FROM debian:bookworm-slim
+FROM rust:1.93-slim
 RUN useradd -m -u 10001 appuser
 WORKDIR /app
 COPY --from=builder /app/target/release/scout /usr/local/bin/scout
-USER appuser
 EXPOSE 8081
 CMD ["scout"]
