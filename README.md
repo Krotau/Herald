@@ -1,80 +1,127 @@
 # Herald
 
-Single Pingora gateway on one public port that routes requests by path prefix to multiple internal apps on the same Docker network.
+Herald is a Docker-native reverse proxy stack for local and internal environments. It combines:
 
-## Routing
+- a Pingora-based gateway (`herald-gateway`)
+- a Docker discovery service (`scout`)
+- a built-in web dashboard (`/internals/dashboard`)
 
-Configured via `config.yml` (loaded at server startup).
+The gateway exposes a single public port and routes traffic to internal services by path prefix and optional subdomain.
 
-Default config routes:
-- `/app1/*` -> `app1:8080` (strip `/app1`)
-- `/app2/*` -> `app2:8080` (strip `/app2`)
+## Current capabilities
 
-The gateway strips the configured prefix before proxying.
+- Dynamic route discovery from running Docker containers (via Scout)
+- Static route configuration from `config.yml`
+- Route matching by:
+  - host subdomain (highest priority)
+  - request path prefix
+- Path rewrite support (`strip_prefix`)
+- Live operational dashboard:
+  - current dynamic routes
+  - active requests
+  - requests in the last 60 seconds
+  - active connections per upstream
+  - server-sent events stream for live updates
+- SPA dashboard asset serving directly from the gateway
 
-Examples:
-- `/app1/add` -> upstream path `/add` on `app1:8080`
-- `/app2/health?x=1` -> upstream path `/health?x=1` on `app2:8080`
+## Architecture
 
-## Basic gateway protections
+- `herald-gateway` (Rust + Pingora):
+  - Listens on `0.0.0.0:8080` in container (`25565` on host via Compose)
+  - Loads static config from `config.yml`
+  - Polls Scout for dynamic routes (`scout_refresh_secs`, default 5s)
+  - Proxies traffic to upstream services
+- `scout` (Rust + Axum + Docker socket):
+  - Exposes `GET /routes`
+  - Discovers eligible containers on `SCOUT_NETWORK` (default `herald-net`)
+- `dashboard` (React + Vite):
+  - Built into static assets and served by gateway under `/internals/dashboard`
 
-- IP-based rate limiting (50 req / 10 sec)
-- Max payload size via `Content-Length` (1 MiB)
+## Routing model
 
-## Run
+Decision order:
+
+1. If `Host` contains a valid subdomain and a route defines that same `subdomain`, Herald routes by subdomain and forwards the original path unchanged.
+2. Otherwise Herald matches by `match_prefix` (`/prefix` or `/prefix/...`).
+3. If no route matches, Herald falls back to `default_upstream_host:default_upstream_port`.
+
+## Scout container labels
+
+A running container is discovered only when:
+
+- `scout.enable=true`
+- `scout.prefix` is present and starts with `/`
+- container is attached to `SCOUT_NETWORK`
+
+Optional labels:
+
+- `scout.strip` (defaults to `scout.prefix`)
+- `scout.port` (defaults to `8080`)
+- `scout.subdomain` (must be lowercase alphanumeric or `-`)
+  - if missing, Scout derives subdomain from the first path segment of `scout.prefix` when valid
+
+## Dashboard endpoints
+
+- UI: `GET /internals/dashboard`
+- Routes + stats JSON: `GET /internals/dashboard/routes`
+- Live stream (SSE): `GET /internals/dashboard/events`
+
+## Run with Docker Compose
 
 ```bash
 docker compose up -d --build
 ```
 
-> Note: local `cargo check/build` needs `cmake` installed on host. The Dockerfile already installs build prerequisites in the builder stage.
+Default local URLs:
 
-Gateway endpoint:
+- Gateway: `http://localhost:25565`
+- Dashboard: `http://localhost:25565/internals/dashboard`
+- Dashboard API: `http://localhost:25565/internals/dashboard/routes`
 
-- `http://localhost:8090`
-- `http://localhost:8090/internals/dashboard`
+Note: Scout is internal-only in Compose and is not published to host. Gateway reaches it at `http://herald-scout:8081/routes`.
 
-Scout runs internal-only on `herald-net` (not published to host).
-Gateway reaches it at `http://herald-scout:8081/routes`.
+## Local development
 
-## Workspace layout
+Gateway:
 
-- `./` -> Herald gateway
-- `./scout` -> Scout discovery service (same compose stack)
-- `./dashboard` -> React (Vite) dashboard
+```bash
+cargo run -p herald-gateway
+```
+
+Scout:
+
+```bash
+cargo run -p scout
+```
+
+Dashboard build:
+
+```bash
+cd dashboard
+npm ci
+npm run build
+```
+
+The gateway serves dashboard files from `/app/dashboard` by default. Override with `HERALD_DASHBOARD_DIR` if needed.
+
+## Configuration (`config.yml`)
+
+Current repository default:
+
+```yaml
+listen_addr: "0.0.0.0:8080"
+default_upstream_host: "127.0.0.1"
+default_upstream_port: 65535
+scout_url: "http://herald-scout:8081/routes"
+scout_refresh_secs: 5
+routes: []
+```
 
 ## Quick checks
 
 ```bash
-curl -i http://localhost:8090/app1/anything
-curl -i http://localhost:8090/app2/anything
-curl -i http://localhost:8090/internals/dashboard/routes
+curl -i http://localhost:25565/internals/dashboard/routes
+curl -i http://localhost:25565/internals/dashboard/events
 ```
 
-## Dashboard (React + Vite + shadcn-style components)
-
-Herald serves the dashboard from:
-
-- `/internals/dashboard`
-
-And serves route data at:
-
-- `GET /internals/dashboard/routes`
-
-This endpoint returns Herald's current route table (dynamic Scout routes plus static `config.yml` routes).
-
-### How it is served
-
-- Dashboard assets are built from `./dashboard` with `npm run build`.
-- The gateway image copies those assets to `/app/dashboard`.
-- Herald intercepts `/internals/dashboard/*` requests:
-  - `/internals/dashboard/routes` -> JSON payload
-  - other `/internals/dashboard/*` paths -> static assets from `/app/dashboard`
-
-### Local dashboard build example
-
-```bash
-cd dashboard
-npm install
-npm run build
-```
+For route forwarding checks, start labeled upstream containers on `herald-net` and then request their discovered prefix or subdomain through `localhost:25565`.
