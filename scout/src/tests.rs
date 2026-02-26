@@ -1,4 +1,9 @@
-use super::*;
+use std::collections::HashMap;
+
+use crate::{
+    container::DiscoveredContainer,
+    search::{route_from_container, routes_from_summaries},
+};
 
 fn base_container() -> DiscoveredContainer {
     let mut labels = HashMap::new();
@@ -39,6 +44,7 @@ fn route_from_container_requires_network_attachment() {
 fn route_from_container_uses_defaults() {
     let route = route_from_container(base_container()).expect("expected route");
     assert_eq!(route.prefix, "/app1");
+    assert_eq!(route.subdomain.as_deref(), Some("app1"));
     assert_eq!(route.upstream_host, "svc-app1");
     assert_eq!(route.upstream_port, 8080);
     assert_eq!(route.strip_prefix, "/app1");
@@ -56,6 +62,24 @@ fn route_from_container_honors_custom_strip_and_port() {
     let route = route_from_container(c).expect("expected route");
     assert_eq!(route.strip_prefix, "/custom");
     assert_eq!(route.upstream_port, 9090);
+}
+
+#[test]
+fn route_from_container_honors_custom_subdomain() {
+    let mut c = base_container();
+    c.labels
+        .insert("scout.subdomain".to_string(), "flow".to_string());
+
+    let route = route_from_container(c).expect("expected route");
+    assert_eq!(route.subdomain.as_deref(), Some("flow"));
+}
+
+#[test]
+fn route_from_container_rejects_invalid_custom_subdomain() {
+    let mut c = base_container();
+    c.labels
+        .insert("scout.subdomain".to_string(), "flow_app".to_string());
+    assert!(route_from_container(c).is_none());
 }
 
 #[test]
