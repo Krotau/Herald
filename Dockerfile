@@ -1,14 +1,25 @@
+FROM node:22-alpine as dashboard-builder
+WORKDIR /dashboard
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci
+COPY dashboard/ ./
+RUN npm run build
+
 FROM rust:1.93 as builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends cmake pkg-config clang && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml ./
+COPY Cargo.lock ./
 COPY src ./src
+COPY scout/Cargo.toml ./scout/Cargo.toml
+COPY scout/src ./scout/src
 RUN cargo build --release
 
 FROM debian:bookworm-slim
 RUN useradd -m -u 10001 appuser
 WORKDIR /app
 COPY --from=builder /app/target/release/herald-gateway /usr/local/bin/herald-gateway
+COPY --from=dashboard-builder /dashboard/dist /app/dashboard
 COPY config.yml /app/config.yml
 USER appuser
 EXPOSE 8080

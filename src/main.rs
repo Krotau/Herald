@@ -1,14 +1,19 @@
 use std::fs;
-use std::sync::Arc;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use http::Uri;
+use pingora::http::ResponseHeader;
 use pingora::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 struct RouteConfig {
     match_prefix: String,
+    subdomain: Option<String>,
     upstream_host: String,
     upstream_port: u16,
     strip_prefix: Option<String>,
@@ -19,11 +24,14 @@ struct GatewayConfig {
     listen_addr: String,
     default_upstream_host: String,
     default_upstream_port: u16,
+    scout_url: Option<String>,
+    scout_refresh_secs: Option<u64>,
     routes: Vec<RouteConfig>,
 }
 
 pub struct Gateway {
     config: Arc<GatewayConfig>,
+    dynamic_cache: Arc<Mutex<DynamicRouteCache>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +45,33 @@ struct RouteDecision {
 pub struct Ctx {
     upstream: Option<(String, u16)>,
 }
+
+#[derive(Debug, Clone, Default)]
+struct DynamicRouteCache {
+    routes: Vec<RouteConfig>,
+    last_refresh: Option<Instant>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct ScoutRoute {
+    prefix: String,
+    subdomain: Option<String>,
+    upstream_host: String,
+    upstream_port: u16,
+    strip_prefix: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DashboardRoute {
+    prefix: String,
+    subdomain: Option<String>,
+    upstream_host: String,
+    upstream_port: u16,
+    strip_prefix: Option<String>,
+}
+
+const DASHBOARD_PREFIX: &str = "/internals/dashboard";
+const DASHBOARD_ROUTES_ENDPOINT: &str = "/internals/dashboard/routes";
 
 // Removes `prefix` from `path` for upstream forwarding.
 // Returns "/" when the remaining path is empty or the prefix does not match.
@@ -60,15 +95,111 @@ fn load_config(path: &str) -> GatewayConfig {
         .unwrap_or_else(|e| panic!("failed to parse {path}: {e}"))
 }
 
+fn dashboard_dir() -> String {
+    // Override in containers/tests when needed.
+    std::env::var("HERALD_DASHBOARD_DIR").unwrap_or_else(|_| "/app/dashboard".to_string())
+}
+
+fn is_dashboard_request_path(path: &str) -> bool {
+    path == DASHBOARD_PREFIX || path.starts_with("/internals/dashboard/")
+}
+
+fn map_route_for_dashboard(route: &RouteConfig) -> DashboardRoute {
+    DashboardRoute {
+        prefix: route.match_prefix.clone(),
+        subdomain: route.subdomain.clone(),
+        upstream_host: route.upstream_host.clone(),
+        upstream_port: route.upstream_port,
+        strip_prefix: route.strip_prefix.clone(),
+    }
+}
+
+fn dashboard_relative_file(path: &str) -> Option<String> {
+    let tail = path.strip_prefix(DASHBOARD_PREFIX).unwrap_or(path);
+    let trimmed = tail.trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Some("index.html".to_string());
+    }
+
+    // Reject traversal attempts early.
+    let p = Path::new(trimmed);
+    if p.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return None;
+    }
+
+    Some(trimmed.to_string())
+}
+
+fn dashboard_content_type(path: &str) -> &'static str {
+    if path.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if path.ends_with(".js") {
+        "text/javascript; charset=utf-8"
+    } else if path.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if path.ends_with(".json") {
+        "application/json"
+    } else if path.ends_with(".wasm") {
+        "application/wasm"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+async fn respond_bytes(
+    session: &mut Session,
+    status: u16,
+    content_type: &str,
+    body: Vec<u8>,
+) -> Result<()> {
+    let mut header = ResponseHeader::build(status, None)?;
+    header.insert_header("Content-Type", content_type)?;
+    header.insert_header("Cache-Control", "no-store")?;
+    header.insert_header("Content-Length", body.len().to_string())?;
+
+    session
+        .write_response_header(Box::new(header), false)
+        .await?;
+    session
+        .write_response_body(Some(Bytes::from(body)), true)
+        .await?;
+    Ok(())
+}
+
 // Chooses the upstream target and rewritten path for an incoming request path.
 // Matching rule: exact `match_prefix` or `match_prefix/...`.
 // Example:
 //   // with route /app1 -> app1:8080 and strip /app1
 //   let d = resolve_route(&cfg, "/app1/users");
 //   // d.upstream_host == "app1", d.new_path == "/users"
-fn resolve_route(config: &GatewayConfig, path: &str) -> RouteDecision {
-    let matched = config
-        .routes
+fn resolve_route(
+    default_upstream_host: &str,
+    default_upstream_port: u16,
+    routes: &[RouteConfig],
+    host_header: Option<&str>,
+    path: &str,
+) -> RouteDecision {
+    if let Some(subdomain) = host_header.and_then(extract_subdomain_from_host) {
+        if let Some(route) = routes
+            .iter()
+            .find(|r| r.subdomain.as_deref() == Some(subdomain.as_str()))
+        {
+            return RouteDecision {
+                upstream_host: route.upstream_host.clone(),
+                upstream_port: route.upstream_port,
+                new_path: path.to_string(),
+            };
+        }
+    }
+
+    let matched = routes
         .iter()
         .find(|r| path == r.match_prefix || path.starts_with(&format!("{}/", r.match_prefix)));
 
@@ -85,10 +216,190 @@ fn resolve_route(config: &GatewayConfig, path: &str) -> RouteDecision {
         }
     } else {
         RouteDecision {
-            upstream_host: config.default_upstream_host.clone(),
-            upstream_port: config.default_upstream_port,
+            upstream_host: default_upstream_host.to_string(),
+            upstream_port: default_upstream_port,
             new_path: path.to_string(),
         }
+    }
+}
+
+fn scout_refresh_interval(config: &GatewayConfig) -> Duration {
+    Duration::from_secs(config.scout_refresh_secs.unwrap_or(5).max(1))
+}
+
+fn map_scout_routes(discovered: Vec<ScoutRoute>) -> Vec<RouteConfig> {
+    let mut routes: Vec<RouteConfig> = discovered
+        .into_iter()
+        .map(|route| RouteConfig {
+            match_prefix: route.prefix.clone(),
+            subdomain: route
+                .subdomain
+                .or_else(|| derive_subdomain_from_prefix(&route.prefix)),
+            upstream_host: route.upstream_host,
+            upstream_port: route.upstream_port,
+            strip_prefix: Some(route.strip_prefix),
+        })
+        .collect();
+
+    // Prefer longest prefixes first so specific routes win.
+    routes.sort_by(|a, b| b.match_prefix.len().cmp(&a.match_prefix.len()));
+    routes
+}
+
+fn fetch_dynamic_routes(scout_url: &str) -> std::result::Result<Vec<RouteConfig>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(500))
+        .timeout_read(Duration::from_millis(1000))
+        .build();
+
+    let response = agent
+        .get(scout_url)
+        .call()
+        .map_err(|e| format!("failed to reach scout at {scout_url}: {e}"))?;
+
+    let body = response
+        .into_string()
+        .map_err(|e| format!("failed to read scout response body: {e}"))?;
+
+    let discovered: Vec<ScoutRoute> =
+        serde_json::from_str(&body).map_err(|e| format!("invalid scout JSON payload: {e}"))?;
+    Ok(map_scout_routes(discovered))
+}
+
+fn derive_subdomain_from_prefix(prefix: &str) -> Option<String> {
+    // Example:
+    //   "/flow" -> Some("flow")
+    //   "/app1/admin" -> Some("app1")
+    let label = prefix.trim_start_matches('/').split('/').next()?;
+    if label.is_empty() {
+        return None;
+    }
+    let normalized = label.to_ascii_lowercase();
+    if !is_valid_subdomain_label(&normalized) {
+        return None;
+    }
+    Some(normalized)
+}
+
+fn is_valid_subdomain_label(label: &str) -> bool {
+    label
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn extract_subdomain_from_host(host_header: &str) -> Option<String> {
+    // Extracts first DNS label from Host, ignoring port.
+    // Examples:
+    //   "flow.example.com:25565" -> Some("flow")
+    //   "flow.local" -> Some("flow")
+    //   "10.0.0.10:25565" -> None
+    let host_port_trimmed = host_header.trim();
+    if host_port_trimmed.is_empty() {
+        return None;
+    }
+
+    let host = if host_port_trimmed.starts_with('[') {
+        // IPv6 host literal ([::1]:25565) has no meaningful subdomain.
+        return None;
+    } else {
+        host_port_trimmed
+            .split(':')
+            .next()
+            .unwrap_or(host_port_trimmed)
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+    };
+
+    if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+
+    let first_label = host.split('.').next().unwrap_or_default();
+    if first_label.is_empty() || !is_valid_subdomain_label(first_label) {
+        return None;
+    }
+    Some(first_label.to_string())
+}
+
+impl Gateway {
+    fn refresh_dynamic_routes_if_needed(&self) {
+        let Some(scout_url) = self.config.scout_url.as_deref() else {
+            return;
+        };
+
+        let mut cache = self.dynamic_cache.lock().expect("dynamic cache poisoned");
+        let should_refresh = cache
+            .last_refresh
+            .map(|last| last.elapsed() >= scout_refresh_interval(&self.config))
+            .unwrap_or(true);
+
+        if !should_refresh {
+            return;
+        }
+
+        cache.last_refresh = Some(Instant::now());
+        match fetch_dynamic_routes(scout_url) {
+            Ok(routes) => {
+                cache.routes = routes;
+            }
+            Err(err) => {
+                eprintln!("scout route refresh failed: {err}");
+            }
+        }
+    }
+
+    fn current_routes(&self) -> Vec<RouteConfig> {
+        let mut routes = self
+            .dynamic_cache
+            .lock()
+            .expect("dynamic cache poisoned")
+            .routes
+            .clone();
+        routes.extend(self.config.routes.clone());
+        routes
+    }
+
+    async fn serve_dashboard_routes(&self, session: &mut Session) -> Result<bool> {
+        self.refresh_dynamic_routes_if_needed();
+        let routes = self.current_routes();
+        let payload: Vec<DashboardRoute> = routes.iter().map(map_route_for_dashboard).collect();
+        let body = serde_json::to_vec(&payload).unwrap_or_else(|_| b"[]".to_vec());
+        respond_bytes(session, 200, "application/json", body).await?;
+        Ok(true)
+    }
+
+    async fn serve_dashboard_asset(&self, session: &mut Session, path: &str) -> Result<bool> {
+        let Some(rel) = dashboard_relative_file(path) else {
+            session.respond_error(400).await?;
+            return Ok(true);
+        };
+
+        let disk_path = PathBuf::from(dashboard_dir()).join(&rel);
+        let final_path = if disk_path.exists() {
+            disk_path
+        } else {
+            // SPA fallback: unknown client routes should still return index.html.
+            PathBuf::from(dashboard_dir()).join("index.html")
+        };
+
+        let body = match fs::read(&final_path) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                session.respond_error(404).await?;
+                return Ok(true);
+            }
+        };
+
+        let content_type = dashboard_content_type(final_path.to_string_lossy().as_ref());
+        respond_bytes(session, 200, content_type, body).await?;
+        Ok(true)
+    }
+
+    async fn handle_dashboard_request(&self, session: &mut Session, path: &str) -> Result<bool> {
+        if path == DASHBOARD_ROUTES_ENDPOINT {
+            return self.serve_dashboard_routes(session).await;
+        }
+        self.serve_dashboard_asset(session, path).await
     }
 }
 
@@ -103,7 +414,24 @@ impl ProxyHttp for Gateway {
     async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
         let original_uri = session.req_header().uri.clone();
         let path = original_uri.path();
-        let route = resolve_route(&self.config, path);
+        if is_dashboard_request_path(path) {
+            return self.handle_dashboard_request(session, path).await;
+        }
+
+        let host_header = session
+            .req_header()
+            .headers
+            .get(http::header::HOST)
+            .and_then(|v| v.to_str().ok());
+        self.refresh_dynamic_routes_if_needed();
+        let route_table = self.current_routes();
+        let route = resolve_route(
+            &self.config.default_upstream_host,
+            self.config.default_upstream_port,
+            &route_table,
+            host_header,
+            path,
+        );
 
         ctx.upstream = Some((route.upstream_host.clone(), route.upstream_port));
 
@@ -157,6 +485,7 @@ fn main() {
 
     let gateway = Gateway {
         config: config.clone(),
+        dynamic_cache: Arc::new(Mutex::new(DynamicRouteCache::default())),
     };
 
     let mut svc = http_proxy_service(&server.configuration, gateway);

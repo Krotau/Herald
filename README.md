@@ -32,6 +32,7 @@ docker compose up -d --build
 Gateway endpoint:
 
 - `http://localhost:8090`
+- `http://localhost:8090/internals/dashboard`
 
 Scout runs internal-only on `herald-net` (not published to host).
 Gateway reaches it at `http://herald-scout:8081/routes`.
@@ -40,10 +41,40 @@ Gateway reaches it at `http://herald-scout:8081/routes`.
 
 - `./` -> Herald gateway
 - `./scout` -> Scout discovery service (same compose stack)
+- `./dashboard` -> React (Vite) dashboard
 
 ## Quick checks
 
 ```bash
 curl -i http://localhost:8090/app1/anything
 curl -i http://localhost:8090/app2/anything
+curl -i http://localhost:8090/internals/dashboard/routes
+```
+
+## Dashboard (React + Vite + shadcn-style components)
+
+Herald serves the dashboard from:
+
+- `/internals/dashboard`
+
+And serves route data at:
+
+- `GET /internals/dashboard/routes`
+
+This endpoint returns Herald's current route table (dynamic Scout routes plus static `config.yml` routes).
+
+### How it is served
+
+- Dashboard assets are built from `./dashboard` with `npm run build`.
+- The gateway image copies those assets to `/app/dashboard`.
+- Herald intercepts `/internals/dashboard/*` requests:
+  - `/internals/dashboard/routes` -> JSON payload
+  - other `/internals/dashboard/*` paths -> static assets from `/app/dashboard`
+
+### Local dashboard build example
+
+```bash
+cd dashboard
+npm install
+npm run build
 ```
