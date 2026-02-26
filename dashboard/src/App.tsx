@@ -22,7 +22,15 @@ type DashboardPayload = {
   }
 }
 
+type UpstreamEvent = {
+  upstream: string
+  active_for_upstream: number
+  active_requests: number
+  total_requests: number
+}
+
 const ROUTES_ENDPOINT = "/internals/dashboard/routes"
+const EVENTS_ENDPOINT = "/internals/dashboard/events"
 
 export default function App() {
   const [routes, setRoutes] = useState<RouteInfo[]>([])
@@ -57,6 +65,35 @@ export default function App() {
 
   useEffect(() => {
     fetchRoutes(false)
+  }, [])
+
+  useEffect(() => {
+    const es = new EventSource(EVENTS_ENDPOINT)
+    es.addEventListener("upstream", (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as UpstreamEvent
+        setStats((prev) => {
+          const nextByUpstream = { ...(prev.active_by_upstream ?? {}) }
+          if (payload.active_for_upstream > 0) {
+            nextByUpstream[payload.upstream] = payload.active_for_upstream
+          } else {
+            delete nextByUpstream[payload.upstream]
+          }
+          return {
+            ...prev,
+            active_requests: payload.active_requests,
+            total_requests: payload.total_requests,
+            active_by_upstream: nextByUpstream,
+          }
+        })
+      } catch {
+        // ignore malformed event payload
+      }
+    })
+
+    return () => {
+      es.close()
+    }
   }, [])
 
   const sortedRoutes = useMemo(() => [...routes].sort((a, b) => a.prefix.localeCompare(b.prefix)), [routes])

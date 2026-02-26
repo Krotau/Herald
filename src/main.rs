@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::broadcast;
+
 use async_trait::async_trait;
 use bytes::Bytes;
 use http::Uri;
@@ -36,6 +38,7 @@ pub struct Gateway {
     active_requests: Arc<AtomicUsize>,
     total_requests: Arc<AtomicU64>,
     active_by_upstream: Arc<Mutex<std::collections::HashMap<String, usize>>>,
+    events_tx: broadcast::Sender<UpstreamActivityEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +93,17 @@ struct DashboardPayload {
     stats: DashboardStats,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct UpstreamActivityEvent {
+    upstream: String,
+    active_for_upstream: usize,
+    active_requests: usize,
+    total_requests: u64,
+}
+
 const DASHBOARD_PREFIX: &str = "/internals/dashboard";
 const DASHBOARD_ROUTES_ENDPOINT: &str = "/internals/dashboard/routes";
+const DASHBOARD_EVENTS_ENDPOINT: &str = "/internals/dashboard/events";
 
 // Removes `prefix` from `path` for upstream forwarding.
 // Returns "/" when the remaining path is empty or the prefix does not match.
@@ -435,9 +447,54 @@ impl Gateway {
         Ok(true)
     }
 
+    async fn serve_dashboard_events(&self, session: &mut Session) -> Result<bool> {
+        let mut header = ResponseHeader::build(200, None)?;
+        header.insert_header("Content-Type", "text/event-stream")?;
+        header.insert_header("Cache-Control", "no-cache")?;
+        header.insert_header("Connection", "keep-alive")?;
+        session.write_response_header(Box::new(header), false).await?;
+
+        let mut rx = self.events_tx.subscribe();
+        let mut ticker = tokio::time::interval(Duration::from_secs(20));
+
+        loop {
+            tokio::select! {
+                evt = rx.recv() => {
+                    match evt {
+                        Ok(payload) => {
+                            let json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
+                            let frame = format!("event: upstream\ndata: {json}\n\n");
+                            if session.write_response_body(Some(Bytes::from(frame)), false).await.is_err() {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => {
+                            continue;
+                        }
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                _ = ticker.tick() => {
+                    if session
+                        .write_response_body(Some(Bytes::from(": ping\n\n")), false)
+                        .await
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(true)
+    }
+
     async fn handle_dashboard_request(&self, session: &mut Session, path: &str) -> Result<bool> {
         if path == DASHBOARD_ROUTES_ENDPOINT {
             return self.serve_dashboard_routes(session).await;
+        }
+        if path == DASHBOARD_EVENTS_ENDPOINT {
+            return self.serve_dashboard_events(session).await;
         }
         self.serve_dashboard_asset(session, path).await
     }
@@ -476,15 +533,25 @@ impl ProxyHttp for Gateway {
         ctx.upstream = Some((route.upstream_host.clone(), route.upstream_port));
 
         if !ctx.tracked_request {
-            self.active_requests.fetch_add(1, Ordering::Relaxed);
-            self.total_requests.fetch_add(1, Ordering::Relaxed);
+            let active_now = self.active_requests.fetch_add(1, Ordering::Relaxed) + 1;
+            let total_now = self.total_requests.fetch_add(1, Ordering::Relaxed) + 1;
             ctx.tracked_request = true;
             ctx.tracked_upstream = Some(route.upstream_host.clone());
             let mut per_upstream = self
                 .active_by_upstream
                 .lock()
                 .expect("upstream stats poisoned");
-            *per_upstream.entry(route.upstream_host.clone()).or_insert(0) += 1;
+            let upstream_now = {
+                let value = per_upstream.entry(route.upstream_host.clone()).or_insert(0);
+                *value += 1;
+                *value
+            };
+            let _ = self.events_tx.send(UpstreamActivityEvent {
+                upstream: route.upstream_host.clone(),
+                active_for_upstream: upstream_now,
+                active_requests: active_now,
+                total_requests: total_now,
+            });
         }
 
         let rewritten = if let Some(q) = original_uri.query() {
@@ -514,19 +581,28 @@ impl ProxyHttp for Gateway {
         Self::CTX: Send + Sync,
     {
         if ctx.tracked_request {
-            self.active_requests.fetch_sub(1, Ordering::Relaxed);
+            let active_now = self.active_requests.fetch_sub(1, Ordering::Relaxed).saturating_sub(1);
+            let total_now = self.total_requests.load(Ordering::Relaxed);
             if let Some(upstream) = ctx.tracked_upstream.take() {
                 let mut per_upstream = self
                     .active_by_upstream
                     .lock()
                     .expect("upstream stats poisoned");
+                let mut upstream_now = 0usize;
                 if let Some(current) = per_upstream.get_mut(&upstream) {
                     if *current > 1 {
                         *current -= 1;
+                        upstream_now = *current;
                     } else {
                         per_upstream.remove(&upstream);
                     }
                 }
+                let _ = self.events_tx.send(UpstreamActivityEvent {
+                    upstream,
+                    active_for_upstream: upstream_now,
+                    active_requests: active_now,
+                    total_requests: total_now,
+                });
             }
             ctx.tracked_request = false;
         }
@@ -554,6 +630,7 @@ impl ProxyHttp for Gateway {
 
 fn main() {
     let config = Arc::new(load_config("config.yml"));
+    let (events_tx, _) = broadcast::channel::<UpstreamActivityEvent>(1024);
 
     let mut server = Server::new(None).unwrap();
     server.bootstrap();
@@ -564,6 +641,7 @@ fn main() {
         active_requests: Arc::new(AtomicUsize::new(0)),
         total_requests: Arc::new(AtomicU64::new(0)),
         active_by_upstream: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        events_tx,
     };
 
     let mut svc = http_proxy_service(&server.configuration, gateway);
