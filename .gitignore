@@ -1,1 +1,8 @@
 /target
+
+# TLS certs / private keys
+certs/
+*.key
+*.pem
+*.p12
+*.pfx
