@@ -8,8 +8,13 @@ services:
       - "25565:8080"
     depends_on:
       - scout
+      - scout-tls
+    environment:
+      HERALD_SCOUT_CA_CERT: /app/certs/ca.crt
+      HERALD_SCOUT_CLIENT_PEM: /app/certs/herald-client.pem
     volumes:
       - ./config.yml:/app/config.yml:ro
+      - ./certs:/app/certs:ro
     networks:
       - herald-net
 
@@ -26,6 +31,17 @@ services:
       SCOUT_NETWORK: herald-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - herald-net
+
+  scout-tls:
+    image: nginx:1.27-alpine
+    container_name: herald-scout-tls
+    depends_on:
+      - scout
+    volumes:
+      - ./scout-tls/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/etc/nginx/certs:ro
     networks:
       - herald-net
 

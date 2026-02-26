@@ -283,18 +283,43 @@ fn map_scout_routes(discovered: Vec<ScoutRoute>) -> Vec<RouteConfig> {
 }
 
 fn fetch_dynamic_routes(scout_url: &str) -> std::result::Result<Vec<RouteConfig>, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_millis(500))
-        .timeout_read(Duration::from_millis(1000))
-        .build();
+    let mut client_builder = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_millis(500))
+        .timeout(Duration::from_millis(1500));
 
-    let response = agent
+    if scout_url.starts_with("https://") {
+        let ca_path = std::env::var("HERALD_SCOUT_CA_CERT")
+            .map_err(|_| "HERALD_SCOUT_CA_CERT not set for HTTPS scout_url".to_string())?;
+        let pem_path = std::env::var("HERALD_SCOUT_CLIENT_PEM")
+            .map_err(|_| "HERALD_SCOUT_CLIENT_PEM not set for HTTPS scout_url".to_string())?;
+
+        let ca_bytes = std::fs::read(&ca_path)
+            .map_err(|e| format!("failed reading CA cert at {ca_path}: {e}"))?;
+        let client_pem = std::fs::read(&pem_path)
+            .map_err(|e| format!("failed reading client PEM at {pem_path}: {e}"))?;
+
+        let ca_cert = reqwest::Certificate::from_pem(&ca_bytes)
+            .map_err(|e| format!("invalid CA PEM at {ca_path}: {e}"))?;
+        let identity = reqwest::Identity::from_pem(&client_pem)
+            .map_err(|e| format!("invalid client PEM at {pem_path}: {e}"))?;
+
+        client_builder = client_builder
+            .add_root_certificate(ca_cert)
+            .identity(identity);
+    }
+
+    let client = client_builder
+        .build()
+        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
+
+    let response = client
         .get(scout_url)
-        .call()
+        .send()
+        .and_then(|r| r.error_for_status())
         .map_err(|e| format!("failed to reach scout at {scout_url}: {e}"))?;
 
     let body = response
-        .into_string()
+        .text()
         .map_err(|e| format!("failed to read scout response body: {e}"))?;
 
     let discovered: Vec<ScoutRoute> =

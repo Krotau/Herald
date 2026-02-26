@@ -1,7 +1,7 @@
 listen_addr: "0.0.0.0:8080"
 default_upstream_host: "127.0.0.1"
 default_upstream_port: 65535
-scout_url: "http://herald-scout:8081/routes"
+scout_url: "https://scout-tls:8443/routes"
 scout_refresh_secs: 5
 
 routes: []
