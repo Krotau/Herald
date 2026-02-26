@@ -16,11 +16,12 @@ const ROUTES_ENDPOINT = "/internals/dashboard/routes"
 
 export default function App() {
   const [routes, setRoutes] = useState<RouteInfo[]>([])
-  const [loading, setLoading] = useState(true)
+  const [initialLoading, setInitialLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function fetchRoutes() {
-    setLoading(true)
+  async function fetchRoutes(showSpinner = false) {
+    if (showSpinner) setRefreshing(true)
     try {
       const resp = await fetch(ROUTES_ENDPOINT)
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
@@ -30,14 +31,13 @@ export default function App() {
     } catch (e) {
       setError(`Failed to fetch routes: ${String(e)}`)
     } finally {
-      setLoading(false)
+      setInitialLoading(false)
+      if (showSpinner) setRefreshing(false)
     }
   }
 
   useEffect(() => {
-    fetchRoutes()
-    const timer = window.setInterval(fetchRoutes, 5000)
-    return () => window.clearInterval(timer)
+    fetchRoutes(false)
   }, [])
 
   const sortedRoutes = useMemo(() => [...routes].sort((a, b) => a.prefix.localeCompare(b.prefix)), [routes])
@@ -50,16 +50,16 @@ export default function App() {
             <div>
               <p className="eyebrow">Herald</p>
               <h1 className="title">Dashboard</h1>
-              <p className="subtitle">Live route table (static + Scout)</p>
+              <p className="subtitle">Route table (static + Scout)</p>
             </div>
-            <Button onClick={fetchRoutes} variant="outline">
+            <Button onClick={() => fetchRoutes(true)} variant="outline" disabled={refreshing}>
               <RefreshCw size={16} style={{ marginRight: 8 }} />
-              Refresh
+              {refreshing ? "Refreshing..." : "Refresh"}
             </Button>
           </div>
         </Card>
 
-        {loading && <Card className="p-5 muted">Loading routes…</Card>}
+        {initialLoading && <Card className="p-5 muted">Loading routes…</Card>}
         {error && <Card className="p-5 error">{error}</Card>}
 
         <Card className="table-wrap desktop-only">
@@ -83,11 +83,11 @@ export default function App() {
               ))}
             </tbody>
           </table>
-          {!loading && sortedRoutes.length === 0 && <div className="empty">No routes discovered yet.</div>}
+          {!initialLoading && sortedRoutes.length === 0 && <div className="empty">No routes discovered yet.</div>}
         </Card>
 
         <div className="mobile-list mobile-only">
-          {!loading && sortedRoutes.length === 0 && <Card className="p-5 muted">No routes discovered yet.</Card>}
+          {!initialLoading && sortedRoutes.length === 0 && <Card className="p-5 muted">No routes discovered yet.</Card>}
           {sortedRoutes.map((r) => (
             <Card key={`${r.prefix}-${r.upstream_host}-${r.upstream_port}`} className="mobile-route-card">
               <div className="mobile-card-title mono">{r.prefix}</div>
