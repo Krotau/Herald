@@ -7,8 +7,12 @@ services:
     ports:
       - "25565:8443"
     depends_on:
+      - postgres
       - scout
     environment:
+      DATABASE_URL: postgres://herald:herald-dev@postgres/herald
+      HERALD_DASHBOARD_USER: admin
+      HERALD_DASHBOARD_PASSWORD: change-me-now
       HERALD_SCOUT_CA_CERT: /app/certs/ca.crt
       HERALD_SCOUT_CLIENT_PEM: /app/certs/herald-client.pem
       HERALD_TLS_CERT_PATH: /app/certs/herald-server.crt
@@ -16,7 +20,21 @@ services:
       HERALD_TLS_LISTEN_ADDR: 0.0.0.0:8443
     volumes:
       - ./config.yml:/app/config.yml:ro
-      - ./certs:/app/certs:ro
+      - ${HERALD_CERTS_DIR:-/opt/herald/certs}:/app/certs:ro
+    networks:
+      - herald-net
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: herald-postgres
+    environment:
+      POSTGRES_DB: herald
+      POSTGRES_USER: herald
+      POSTGRES_PASSWORD: herald-dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
     networks:
       - herald-net
 
@@ -37,7 +55,7 @@ services:
       SCOUT_TLS_CLIENT_CA_PATH: /app/certs/ca.crt
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - ./certs:/app/certs:ro
+      - ${HERALD_CERTS_DIR:-/opt/herald/certs}:/app/certs:ro
     networks:
       - herald-net
 
@@ -45,3 +63,6 @@ networks:
   herald-net:
     name: herald-net
     driver: bridge
+
+volumes:
+  postgres-data:

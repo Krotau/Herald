@@ -3,16 +3,16 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "../../lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center rounded-lg text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+  "herald-button inline-flex items-center justify-center text-sm font-medium disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
-        default: "bg-slate-900 text-white hover:bg-slate-700",
-        outline: "border border-slate-300 bg-white hover:bg-slate-50",
+        default: "herald-button-cta",
+        outline: "herald-button-basic",
       },
       size: {
-        default: "h-10 px-4",
-        sm: "h-8 px-3",
+        default: "herald-button-md",
+        sm: "herald-button-sm",
       },
     },
     defaultVariants: {

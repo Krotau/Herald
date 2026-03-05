@@ -3,6 +3,8 @@
 Scout is a small Axum service that discovers Docker containers and exposes reverse-proxy route candidates via:
 
 - `GET /routes`
+- `GET /health/live`
+- `GET /health/ready`
 
 ## Discovery rules
 

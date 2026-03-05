@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-CERT_DIR="$ROOT_DIR/certs"
+CERT_DIR="${CERT_DIR:-$ROOT_DIR/certs}"
 mkdir -p "$CERT_DIR"
 
 # CA

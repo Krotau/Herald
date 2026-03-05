@@ -8,7 +8,7 @@ version = "0.1.0"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
 
 [package]
 name = "herald-gateway"
@@ -26,3 +26,5 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 bytes = "1"
 tokio.workspace = true
 rustls = { version = "0.23", features = ["ring"] }
+ring = "0.17"
+sea-orm = { version = "1.1.19", default-features = false, features = ["macros", "runtime-tokio-rustls", "sqlx-sqlite", "sqlx-postgres"] }

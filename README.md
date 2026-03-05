@@ -24,10 +24,28 @@ The gateway exposes a single public port and routes traffic to internal services
   - server-sent events stream for live updates
 - SPA dashboard asset serving directly from the gateway
 
+## Technical capabilities
+
+- Pingora-based reverse proxy with optional TLS listener (`HERALD_TLS_*` env vars)
+- Hybrid route table (static YAML + dynamic Scout discovery) with periodic refresh
+- Background Scout refresh loop (off request path) with stale/failure tracking
+- Route resolution by subdomain first, then path prefix, with configurable path rewrite (`strip_prefix`)
+- Dynamic Scout integration over HTTP or HTTPS with mTLS client authentication support
+- Dashboard authentication via signed-in session cookie with TTL-based in-memory session tracking
+- Dashboard control APIs for user management and API key lifecycle:
+  - create/list users
+  - generate/list opaque API keys
+- API key enforcement for proxied traffic (`X-Herald-Key` / `X-Herald-Api-Key`) with:
+  - hashed key storage (no raw key persistence)
+  - `last_used_at` tracking on successful validation
+- Dashboard login uses constant-time comparison for password-hash verification
+- Database-backed metadata storage via SeaORM with SQLite (default) or Postgres (`DATABASE_URL`)
+- Real-time operational telemetry via JSON + SSE endpoints for request and upstream activity stats
+
 ## Architecture
 
 - `herald-gateway` (Rust + Pingora):
-  - Listens on `0.0.0.0:8080` in container (`25565` on host via Compose)
+  - Listens on `0.0.0.0:8443` in container (`25565` on host via Compose, TLS)
   - Loads static config from `config.yml`
   - Polls Scout for dynamic routes (`scout_refresh_secs`, default 5s)
   - Proxies traffic to upstream services
@@ -65,8 +83,25 @@ Optional labels:
 - UI: `GET /internals/dashboard`
 - Routes + stats JSON: `GET /internals/dashboard/routes`
 - Live stream (SSE): `GET /internals/dashboard/events`
+- Gateway liveness: `GET /internals/health/live`
+- Gateway readiness: `GET /internals/health/ready`
+- Scout liveness: `GET /health/live`
+- Scout readiness: `GET /health/ready`
 
 ## Run with Docker Compose
+
+Prerequisite: bootstrap certs under `/opt/herald/certs` (outside repo):
+
+```bash
+sudo ./scripts/bootstrap-certs.sh
+```
+
+Compose mounts `${HERALD_CERTS_DIR:-/opt/herald/certs}` read-only into gateway and scout as `/app/certs`.
+For non-root/local test runs, you can override the host cert path:
+
+```bash
+export HERALD_CERTS_DIR="$PWD/certs"
+```
 
 ```bash
 docker compose up -d --build
@@ -74,11 +109,11 @@ docker compose up -d --build
 
 Default local URLs:
 
-- Gateway: `http://localhost:25565`
-- Dashboard: `http://localhost:25565/internals/dashboard`
-- Dashboard API: `http://localhost:25565/internals/dashboard/routes`
+- Gateway: `https://localhost:25565`
+- Dashboard: `https://localhost:25565/internals/dashboard`
+- Dashboard API: `https://localhost:25565/internals/dashboard/routes`
 
-Note: Scout is internal-only in Compose and is not published to host. Gateway reaches it at `http://herald-scout:8081/routes`.
+Note: Scout is internal-only in Compose and is not published to host. Gateway reaches it at `https://scout:8443/routes` using mTLS.
 
 ## Local development
 
@@ -112,7 +147,7 @@ Current repository default:
 listen_addr: "0.0.0.0:8080"
 default_upstream_host: "127.0.0.1"
 default_upstream_port: 65535
-scout_url: "http://herald-scout:8081/routes"
+scout_url: "https://scout:8443/routes"
 scout_refresh_secs: 5
 routes: []
 ```
@@ -120,8 +155,30 @@ routes: []
 ## Quick checks
 
 ```bash
-curl -i http://localhost:25565/internals/dashboard/routes
-curl -i http://localhost:25565/internals/dashboard/events
+curl -k -i https://localhost:25565/internals/dashboard/routes
+curl -k -i https://localhost:25565/internals/dashboard/events
 ```
 
-For route forwarding checks, start labeled upstream containers on `herald-net` and then request their discovered prefix or subdomain through `localhost:25565`.
+For route forwarding checks, start labeled upstream containers on `herald-net` and then request their discovered prefix or subdomain through `https://localhost:25565`.
+
+## DevEx quality checks
+
+```bash
+# Rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Dashboard
+cd dashboard
+npm ci
+npm run lint
+npm run build
+cd ..
+
+# Docker integration/e2e
+./scripts/test-compose-integration.sh
+./scripts/test-dashboard-e2e.sh
+```
+
+Note: the Docker test scripts bring the full Compose stack up and down for the test run.

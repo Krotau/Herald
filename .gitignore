@@ -6,3 +6,8 @@ certs/
 *.pem
 *.p12
 *.pfx
+
+# Local SQLite state
+data/
+*.sqlite
+*.db

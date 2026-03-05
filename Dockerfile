@@ -1,4 +1,4 @@
-FROM node:22-alpine as dashboard-builder
+FROM node:22-alpine AS dashboard-builder
 WORKDIR /dashboard
 COPY dashboard/package.json dashboard/package-lock.json ./
 RUN npm ci
@@ -21,5 +21,9 @@ WORKDIR /app
 COPY --from=builder /app/target/release/herald-gateway /usr/local/bin/herald-gateway
 COPY --from=dashboard-builder /dashboard/dist /app/dashboard
 COPY config.yml /app/config.yml
+RUN mkdir -p /app/data
+ENV DATABASE_URL=sqlite:///app/data/herald.db?mode=rwc
+ENV HERALD_DASHBOARD_USER=admin
+ENV HERALD_DASHBOARD_PASSWORD=change-me-now
 EXPOSE 8080
 CMD ["herald-gateway"]
